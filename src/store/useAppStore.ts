@@ -47,6 +47,7 @@ interface AppState {
   clusterByCommune: boolean;
   showCommuneNames: boolean;
   colorByPrayerType: boolean;
+  showNearestToSelected: boolean;
   mapInstance: any | null;
   isExporting: boolean;
   
@@ -83,13 +84,14 @@ interface AppState {
   setClusterByCommune: (enabled: boolean) => void;
   setShowCommuneNames: (enabled: boolean) => void;
   setColorByPrayerType: (enabled: boolean) => void;
+  setShowNearestToSelected: (enabled: boolean) => void;
   setMapInstance: (map: any | null) => void;
   setIsExporting: (isExporting: boolean) => void;
 }
 
 export const useAppStore = create<AppState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       mosques: mosquesData,
       favorites: [],
       activeTab: 'map',
@@ -122,6 +124,7 @@ export const useAppStore = create<AppState>()(
       clusterByCommune: false,
       showCommuneNames: true,
       colorByPrayerType: false,
+      showNearestToSelected: false,
       rejectedRoutes: {},
       mapInstance: null,
       isExporting: false,
@@ -174,6 +177,10 @@ export const useAppStore = create<AppState>()(
                   longitude: position.coords.longitude,
                 }
               });
+              const map = get().mapInstance;
+              if (map) {
+                map.flyTo([position.coords.latitude, position.coords.longitude], 13);
+              }
               resolve();
             },
             (error) => {
@@ -232,6 +239,7 @@ export const useAppStore = create<AppState>()(
       setClusterByCommune: (enabled) => set({ clusterByCommune: enabled }),
       setShowCommuneNames: (enabled) => set({ showCommuneNames: enabled }),
       setColorByPrayerType: (enabled) => set({ colorByPrayerType: enabled }),
+      setShowNearestToSelected: (enabled) => set({ showNearestToSelected: enabled }),
       setMapInstance: (map) => set({ mapInstance: map }),
       setIsExporting: (isExporting) => set({ isExporting }),
     }),

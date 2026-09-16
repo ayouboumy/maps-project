@@ -229,28 +229,9 @@ export default function BottomSheet() {
                     <div>
                       <h4 className="font-bold text-blue-900 dark:text-blue-100 text-sm mb-1">{t('Route Details', language)}</h4>
                       <div className="flex items-center gap-2 mb-2">
-                        <button
-                          onClick={() => setRouteProfile('foot')}
-                          className={cn(
-                            "p-1.5 rounded-lg transition-colors border",
-                            routeProfile === 'foot' 
-                              ? "bg-blue-600 border-blue-600 text-white shadow-sm" 
-                              : "bg-white dark:bg-gray-800 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400"
-                          )}
-                        >
+                        <div className="flex items-center justify-center p-1.5 rounded-lg bg-emerald-600 text-white shadow-sm border border-emerald-600">
                           <Footprints size={16} />
-                        </button>
-                        <button
-                          onClick={() => setRouteProfile('driving')}
-                          className={cn(
-                            "p-1.5 rounded-lg transition-colors border",
-                            routeProfile === 'driving' 
-                              ? "bg-blue-600 border-blue-600 text-white shadow-sm" 
-                              : "bg-white dark:bg-gray-800 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400"
-                          )}
-                        >
-                          <Car size={16} />
-                        </button>
+                        </div>
                       </div>
                       <p className="text-blue-700 dark:text-blue-300 text-sm font-medium">
                         {(routeInfo.distance / 1000).toFixed(1)} km • {Math.round(routeInfo.duration / 60)} min

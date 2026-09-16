@@ -105,6 +105,10 @@ export default function App() {
             longitude: position.coords.longitude,
           });
           setIsLocating(false);
+          const map = useAppStore.getState().mapInstance;
+          if (map) {
+            map.flyTo([position.coords.latitude, position.coords.longitude], 13);
+          }
         },
         (error) => {
           console.warn("Location access unavailable or denied:", error.message);
@@ -255,6 +259,22 @@ export default function App() {
                         >
                           <MapPin size={18} className={showNearest ? "text-blue-600 dark:text-blue-400" : "text-gray-400 dark:text-gray-500"} />
                           <span>{t("Nearest Mosques", language)}</span>
+                        </button>
+
+                        <button 
+                          onClick={() => { 
+                            useAppStore.getState().setShowNearestToSelected(!useAppStore.getState().showNearestToSelected); 
+                            setIsMapToolsOpen(false); 
+                          }}
+                          className={cn(
+                            "flex items-center gap-3 w-full p-2.5 rounded-xl transition-colors text-sm font-bold active:scale-[0.98]",
+                            useAppStore.getState().showNearestToSelected
+                              ? "bg-purple-50 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400" 
+                              : "hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200"
+                          )}
+                        >
+                          <Network size={18} className={useAppStore.getState().showNearestToSelected ? "text-purple-600 dark:text-purple-400" : "text-gray-400 dark:text-gray-500"} />
+                          <span>{t("Show Neighbor Connections", language)}</span>
                         </button>
 
                         <div className="h-px w-full bg-gray-100 dark:bg-gray-800 my-1" />

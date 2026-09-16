@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, Fragment } from 'react';
+import { useEffect, useState, useMemo, Fragment, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Tooltip, useMap, useMapEvents, Polyline, ZoomControl, Popup } from 'react-leaflet';
 import MarkerClusterGroup from 'react-leaflet-cluster';
 import L from 'leaflet';
@@ -12,6 +12,13 @@ import { getLocalizedName, t } from '../utils/translations';
 import { ListOrdered, Navigation, Car, Footprints, Share2, RefreshCw, Eye, EyeOff, Tag, Heart, ThumbsDown } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
+
+const getRoutingBaseUrl = (profile: string, useFallback = false) => {
+  if (useFallback) {
+    return `https://router.project-osrm.org/route/v1/foot`;
+  }
+  return `https://routing.openstreetmap.de/routed-foot/route/v1/foot`;
+};
 
 // MultiStopRoute component for optimized routes
 function MultiStopRoute({ stops, routeProfile = 'foot' }: { stops: [number, number][], routeProfile?: string }) {
@@ -29,13 +36,17 @@ function MultiStopRoute({ stops, routeProfile = 'foot' }: { stops: [number, numb
         const end = stops[i+1];
         
         try {
-          const profile = routeProfile === 'foot' ? 'walking' : 'driving';
-          const baseUrl = `https://router.project-osrm.org/route/v1/${profile}`;
+          const baseUrl = getRoutingBaseUrl(routeProfile);
           
-          const response = await fetch(`${baseUrl}/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`);
+          let response = await fetch(`${baseUrl}/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`);
           
           if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            // Fallback
+            const fallbackUrl = getRoutingBaseUrl(routeProfile, true);
+            response = await fetch(`${fallbackUrl}/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`);
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`);
+            }
           }
           
           const contentType = response.headers.get("content-type");
@@ -64,9 +75,8 @@ function MultiStopRoute({ stops, routeProfile = 'foot' }: { stops: [number, numb
     return () => { isMounted = false; };
   }, [stops, routeProfile]);
 
-  const isDriving = routeProfile === 'driving';
-  const color = isDriving ? '#4285F4' : '#1A73E8';
-  const dashArray = isDriving ? undefined : "1, 14";
+  const color = '#1A73E8';
+  const dashArray = "1, 14";
 
   return (
     <>
@@ -74,7 +84,7 @@ function MultiStopRoute({ stops, routeProfile = 'foot' }: { stops: [number, numb
         <Fragment key={i}>
           <Polyline 
             positions={seg}
-            color={isDriving ? '#174EA6' : '#FFFFFF'}
+            color={'#FFFFFF'}
             weight={10}
             opacity={0.8}
             lineCap="round"
@@ -178,6 +188,7 @@ function MapEffect() {
 function MapController({ showNearest, nearestMosques, routingToMosque, selectedMosque, selectedCommune, filteredByCommune }: { showNearest?: boolean, nearestMosques: any[], routingToMosque: any, selectedMosque: any, selectedCommune: string | null, filteredByCommune: any[] }) {
   const { userLocation } = useAppStore();
   const map = useMap();
+  const hasCenteredInitially = useRef(false);
 
   const isUserLocationValid = userLocation && 
     typeof userLocation.latitude === 'number' && !isNaN(userLocation.latitude) &&
@@ -191,6 +202,15 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
     return () => clearTimeout(timer);
   }, [map]);
 
+  // Initial centering
+  useEffect(() => {
+    if (!hasCenteredInitially.current && isUserLocationValid) {
+      hasCenteredInitially.current = true;
+      map.flyTo([userLocation.latitude, userLocation.longitude], 13);
+    }
+  }, [isUserLocationValid, map, userLocation]);
+
+  // 1. Center on routing to a mosque
   useEffect(() => {
     if (routingToMosque && isUserLocationValid) {
       if (typeof routingToMosque.latitude === 'number' && typeof routingToMosque.longitude === 'number') {
@@ -201,7 +221,6 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
         
         const isMobile = window.innerWidth < 768;
         if (isMobile) {
-          // Adjust for top bar (~150px) and bottom sheet (~200px)
           map.fitBounds(bounds, { 
             paddingTopLeft: [40, 160], 
             paddingBottomRight: [40, 220] 
@@ -210,18 +229,21 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
           map.fitBounds(bounds, { padding: [50, 50] });
         }
       }
-    } else if (selectedMosque) {
+    }
+  }, [routingToMosque, isUserLocationValid, map, userLocation]);
+
+  // 2. Center on selected mosque
+  useEffect(() => {
+    if (selectedMosque && !routingToMosque) {
       if (typeof selectedMosque.latitude === 'number' && typeof selectedMosque.longitude === 'number') {
         const isMobile = window.innerWidth < 768;
         if (isMobile) {
-          // On mobile, the bottom sheet covers ~40-50% of the screen.
-          // We use fitBounds with padding to ensure the mosque is centered in the visible top area.
           const bounds = L.latLngBounds([
             [selectedMosque.latitude, selectedMosque.longitude],
             [selectedMosque.latitude, selectedMosque.longitude]
           ]);
           map.fitBounds(bounds, { 
-            paddingBottomRight: [0, window.innerHeight * 0.45], // Offset by 45% of screen height
+            paddingBottomRight: [0, window.innerHeight * 0.45],
             maxZoom: 15,
             animate: true,
             duration: 1.5
@@ -230,7 +252,12 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
           map.flyTo([selectedMosque.latitude, selectedMosque.longitude], 15, { duration: 1.5 });
         }
       }
-    } else if (selectedCommune && filteredByCommune.length > 0) {
+    }
+  }, [selectedMosque, routingToMosque, map]);
+
+  // 3. Center on selected commune (only when commune actually changes)
+  useEffect(() => {
+    if (selectedCommune && filteredByCommune.length > 0 && !selectedMosque && !routingToMosque) {
       const validCommuneMosques = filteredByCommune.filter(m => 
         typeof m.latitude === 'number' && !isNaN(m.latitude) && m.latitude !== 0 &&
         typeof m.longitude === 'number' && !isNaN(m.longitude) && m.longitude !== 0
@@ -239,7 +266,12 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
         const bounds = L.latLngBounds(validCommuneMosques.map(m => [m.latitude, m.longitude] as [number, number]));
         map.fitBounds(bounds, { padding: [50, 50] });
       }
-    } else if (showNearest && isUserLocationValid && nearestMosques.length > 0) {
+    }
+  }, [selectedCommune, filteredByCommune, map]); // Removed selectedMosque, routingToMosque from deps so it doesn't refire when they are unselected
+
+  // 4. Center on nearest mosques (only when showNearest is toggled)
+  useEffect(() => {
+    if (showNearest && isUserLocationValid && nearestMosques.length > 0 && !selectedMosque && !routingToMosque) {
       const validNearest = nearestMosques.filter(m => 
         typeof m.latitude === 'number' && !isNaN(m.latitude) && m.latitude !== 0 &&
         typeof m.longitude === 'number' && !isNaN(m.longitude) && m.longitude !== 0
@@ -251,10 +283,8 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
         ]);
         map.fitBounds(bounds, { padding: [50, 50] });
       }
-    } else if (!showNearest && isUserLocationValid && !routingToMosque) {
-      map.flyTo([userLocation.latitude, userLocation.longitude], 13);
     }
-  }, [userLocation, isUserLocationValid, map, showNearest, nearestMosques, routingToMosque, selectedMosque, selectedCommune, filteredByCommune]);
+  }, [showNearest, nearestMosques, isUserLocationValid, map, userLocation]); // Removed selectedMosque, routingToMosque from deps
 
   return null;
 }
@@ -289,7 +319,7 @@ function MapClickHandler() {
   return null;
 }
 
-function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = 'foot', mosqueId }: { start: [number, number], end: [number, number], straightDistance: number, isMainRoute?: boolean, routeProfile?: string, mosqueId?: number }) {
+function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = 'foot', mosqueId, showTooltip }: { start: [number, number], end: [number, number], straightDistance: number, isMainRoute?: boolean, routeProfile?: string, mosqueId?: number, showTooltip?: boolean }) {
   const [positions, setPositions] = useState<[number, number][]>([start, end]);
   const [routeDistance, setRouteDistance] = useState<number>(straightDistance);
   const [currentGeometryString, setCurrentGeometryString] = useState<string>('');
@@ -313,24 +343,22 @@ function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = '
     let isMounted = true;
     const fetchRoute = async () => {
       try {
-        const profile = routeProfile === 'foot' ? 'walking' : 'driving';
-        const baseUrl = `https://router.project-osrm.org/route/v1/${profile}`;
-        
+        const baseUrl = getRoutingBaseUrl(routeProfile);
         let basePath = `${baseUrl}/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson&alternatives=3`;
         
-        let attempts = 0;
-        let routeFound = null;
-        let currentUrl = basePath;
-        const rejectedStrings = mosqueId !== undefined ? (useAppStore.getState().rejectedRoutes[mosqueId] || []) : [];
-        let offsetBase = 1;
-
-        while (attempts < 5) {
-          const response = await fetch(currentUrl);
-          if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-          const data = await response.json();
-          
+        const fetchAndFind = async (url: string) => {
+          let res = await fetch(url);
+          if (!res.ok) {
+             const fallbackUrl = getRoutingBaseUrl(routeProfile, true);
+             res = await fetch(`${fallbackUrl}/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson&alternatives=3`);
+          }
+          if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+          const data = await res.json();
+          let routeFound = null;
+          const rejectedStrings = mosqueId !== undefined ? (useAppStore.getState().rejectedRoutes[mosqueId] || []) : [];
           if (data.routes && data.routes.length > 0) {
-            const sortedRoutes = [...data.routes].sort((a: any, b: any) => a.distance - b.distance);
+            // Sort by duration for fastest route, not shortest distance
+            const sortedRoutes = [...data.routes].sort((a: any, b: any) => a.duration - b.duration);
             for (const route of sortedRoutes) {
               if (route.geometry) {
                 const geomStr = JSON.stringify(route.geometry.coordinates);
@@ -340,38 +368,15 @@ function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = '
                 }
               }
             }
-            if (routeFound) break;
-            
-            // Inject a synthetic waypoint, slowly increasing the distance off the main route
-            const midLat = (start[0] + end[0]) / 2;
-            const midLng = (start[1] + end[1]) / 2;
-            const dLat = end[0] - start[0];
-            const dLng = end[1] - start[1];
-            // Use 0.05 scaling to keep detours extremely short
-            const offsetMultiplier = 0.05 * Math.ceil(offsetBase / 2); 
-            
-            let offsetLat = midLat - dLng * offsetMultiplier;
-            let offsetLng = midLng + dLat * offsetMultiplier;
-            if (offsetBase % 2 === 0) {
-              offsetLat = midLat + dLng * offsetMultiplier;
-              offsetLng = midLng - dLat * offsetMultiplier;
+            if (!routeFound) {
+               // If all alternatives rejected, just return the fastest one
+               routeFound = sortedRoutes[0];
             }
-            
-            currentUrl = `${baseUrl}/${start[1]},${start[0]};${offsetLng},${offsetLat};${end[1]},${end[0]}?overview=full&geometries=geojson&alternatives=3`;
-            offsetBase++;
           }
-          attempts++;
-        }
+          return routeFound;
+        };
 
-        if (!routeFound) {
-          const res = await fetch(basePath);
-          if (res.ok) {
-            const data = await res.json();
-            if (data.routes && data.routes.length > 0) {
-              routeFound = [...data.routes].sort((a: any, b: any) => a.distance - b.distance)[0];
-            }
-          }
-        }
+        const routeFound = await fetchAndFind(basePath);
 
         if (isMounted && routeFound && routeFound.geometry) {
           setCurrentGeometryString(JSON.stringify(routeFound.geometry.coordinates));
@@ -405,11 +410,9 @@ function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = '
     };
   }, [isMainRoute, setRouteInfo]);
 
-  const isDriving = routeProfile === 'driving';
-  
   // Google Maps Colors
-  const mainInnerColor = isDriving ? '#4285F4' : '#1A73E8'; // Google Blue
-  const mainOuterColor = isDriving ? '#174EA6' : '#FFFFFF'; // Dark blue casing for driving, white halo for walking
+  const mainInnerColor = '#1A73E8'; // Google Blue
+  const mainOuterColor = '#FFFFFF'; // White halo for walking
   
   const altInnerColor = '#80868B'; // Gray
   const altOuterColor = '#5F6368'; // Dark Gray
@@ -417,10 +420,10 @@ function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = '
   const innerColor = isMainRoute ? mainInnerColor : altInnerColor;
   const outerColor = isMainRoute ? mainOuterColor : altOuterColor;
 
-  const innerWeight = isDriving ? 6 : 6;
-  const outerWeight = isDriving ? 10 : 10;
+  const innerWeight = 6;
+  const outerWeight = 10;
 
-  const dashArray = isDriving ? undefined : (isMainRoute ? "1, 14" : "5, 12");
+  const dashArray = isMainRoute ? "1, 14" : "5, 12";
 
   const validPositions = positions.filter(p => p && typeof p[0] === 'number' && !isNaN(p[0]) && typeof p[1] === 'number' && !isNaN(p[1]));
   if (validPositions.length < 2) return null;
@@ -490,17 +493,17 @@ function RouteLine({ start, end, straightDistance, isMainRoute, routeProfile = '
         dashArray={dashArray}
         interactive={false}
       >
-        {isMainRoute && routeDistance > 0 && (
+        {(isMainRoute || showTooltip) && routeDistance > 0 && (
           <Tooltip 
             permanent 
             direction="top"
             className={cn(
               "border-none shadow-lg rounded-xl px-3 py-1.5 font-bold text-sm z-[1000] scale-110",
-              isDriving ? "bg-blue-600 text-white" : "bg-emerald-600 text-white"
+              "bg-emerald-600 text-white"
             )}
           >
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span>{formatDurationInner(routeInfo?.duration || Math.round(routeDistance / (isDriving ? 10 : 1.4)))}</span>
+              <span>{formatDurationInner(routeInfo?.duration || Math.round(routeDistance / 1.4))}</span>
               <span className="opacity-75 text-xs">•</span>
               <span className="text-xs">{(routeDistance / 1000).toFixed(1)} km</span>
             </div>
@@ -517,9 +520,16 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
     language, routingToMosque, setRoutingToMosque, routeProfile, 
     selectedCommune, mapStyle, setMapStyle, optimizedRouteIds, 
     setOptimizedRouteIds, darkMode, routeInfo, clusterByCommune, setSelectedCommune, setClusterByCommune, colorByPrayerType,
-    showCommuneNames, setShowCommuneNames
+    showCommuneNames, setShowCommuneNames, showNearestToSelected
   } = useAppStore();
   const [zoom, setZoom] = useState(12);
+  const [neighborSourceMosque, setNeighborSourceMosque] = useState<any>(null);
+
+  useEffect(() => {
+    if (selectedMosque) {
+      setNeighborSourceMosque(selectedMosque);
+    }
+  }, [selectedMosque]);
 
   const effectiveLocation = customOrigin || userLocation;
 
@@ -665,16 +675,19 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
         for (const m of top5) {
           if (!isSubscribed) break;
           try {
-            const profile = (routeProfile || 'foot') === 'foot' ? 'walking' : 'driving';
-            const baseUrl = `https://router.project-osrm.org/route/v1/${profile}`;
+            const baseUrl = getRoutingBaseUrl(routeProfile || 'foot');
             
-            const response = await fetch(`${baseUrl}/${effectiveLocation!.longitude},${effectiveLocation!.latitude};${m.lng},${m.lat}?overview=false&alternatives=true`);
+            let response = await fetch(`${baseUrl}/${effectiveLocation!.longitude},${effectiveLocation!.latitude};${m.lng},${m.lat}?overview=false&alternatives=true`);
+            
+            if (response.status === 429 || !response.ok) {
+               const fallbackUrl = getRoutingBaseUrl(routeProfile || 'foot', true);
+               response = await fetch(`${fallbackUrl}/${effectiveLocation!.longitude},${effectiveLocation!.latitude};${m.lng},${m.lat}?overview=false&alternatives=true`);
+            }
             
             if (response.status === 429) {
               console.warn("OSRM API rate limit reached, falling back to straight-line distance.");
               break; // Stop fetching further if rate limited
             }
-
             if (!response.ok) {
               throw new Error(`HTTP error! status: ${response.status}`);
             }
@@ -686,9 +699,9 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
             
             const data = await response.json();
             if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
-              // Find the route with the shortest distance among all alternatives
+              // Find the route with the shortest duration (fastest) among all alternatives
               const bestRoute = data.routes.reduce((prev: any, current: any) => 
-                (prev.distance < current.distance) ? prev : current
+                (prev.duration < current.duration) ? prev : current
               );
               distances[m.id] = bestRoute.distance;
               durations[m.id] = bestRoute.duration;
@@ -721,6 +734,26 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
     const mosquesToList = showNearest && isEffectiveLocationValid ? nearestMosques : filteredByCommune;
     return mosquesToList.filter(m => !isNaN(m.latitude) && !isNaN(m.longitude) && m.latitude !== 0 && m.longitude !== 0);
   }, [showNearest, isEffectiveLocationValid, nearestMosques, filteredByCommune]);
+
+  const selectedMosqueNeighbors = useMemo(() => {
+    if (!showNearestToSelected || !neighborSourceMosque) return [];
+    
+    const validMosques = mosques.filter(m => 
+      m.id !== neighborSourceMosque.id && 
+      !isNaN(m.latitude) && !isNaN(m.longitude) && 
+      m.latitude !== 0 && m.longitude !== 0
+    );
+    
+    const withDistances = validMosques.map(m => ({
+      mosque: m,
+      distance: getDistance(
+        { latitude: neighborSourceMosque.latitude, longitude: neighborSourceMosque.longitude },
+        { latitude: m.latitude, longitude: m.longitude }
+      )
+    }));
+    
+    return withDistances.sort((a, b) => a.distance - b.distance).slice(0, 3);
+  }, [showNearestToSelected, neighborSourceMosque, mosques]);
 
   const communeClusters = useMemo(() => {
     if (!clusterByCommune) return { clusters: [], minCount: 0, maxCount: 0 };
@@ -1039,6 +1072,19 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
             />
           );
         })}
+
+        {showNearestToSelected && neighborSourceMosque && selectedMosqueNeighbors.map((neighbor) => (
+          <RouteLine 
+            key={`neighbor-${neighborSourceMosque.id}-${neighbor.mosque.id}-${routeProfile}`}
+            mosqueId={neighbor.mosque.id}
+            start={[neighborSourceMosque.latitude, neighborSourceMosque.longitude]}
+            end={[neighbor.mosque.latitude, neighbor.mosque.longitude]}
+            straightDistance={neighbor.distance}
+            routeProfile={routeProfile}
+            isMainRoute={false}
+            showTooltip={true}
+          />
+        ))}
 
         {clusterByCommune && !routingToMosque ? (
           communeClusters.clusters.map((cluster) => {
