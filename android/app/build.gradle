@@ -19,7 +19,7 @@ android {
     signingConfigs {
         release {
             def ksFile = System.getenv("KEYSTORE_FILE")
-            if (ksFile != null && file(ksFile).exists()) {
+            if (ksFile != null && !ksFile.trim().isEmpty() && file(ksFile).isFile()) {
                 storeFile file(ksFile)
                 storePassword System.getenv("KEYSTORE_PASSWORD")
                 keyAlias System.getenv("KEY_ALIAS")
@@ -32,7 +32,7 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             def ksFile = System.getenv("KEYSTORE_FILE")
-            if (ksFile != null && file(ksFile).exists()) {
+            if (ksFile != null && !ksFile.trim().isEmpty() && file(ksFile).isFile()) {
                 signingConfig signingConfigs.release
             }
         }
