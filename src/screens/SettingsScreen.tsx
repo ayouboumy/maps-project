@@ -12,6 +12,7 @@ import { translateTerms } from '../utils/gemini';
 import { motion, AnimatePresence } from 'framer-motion';
 import { trainSystemOnData } from '../services/aiService';
 import { getUserSavedKey, saveUserApiKey } from '../utils/config';
+import { exportJsonBackup, hapticImpact } from '../utils/native';
 
 export default function SettingsScreen() {
   const { 
@@ -19,7 +20,7 @@ export default function SettingsScreen() {
     selectedCommune, setSelectedCommune, resetApp, downloadedCommunes, 
     downloadCommune, removeDownloadedCommune,
     knowledgeBase, aiInsights, isTraining, lastTrainingDate,
-    darkMode, setDarkMode
+    darkMode, setDarkMode, showToast
   } = useAppStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<{ type: 'success' | 'error' | 'info', message: string } | null>(null);
@@ -283,17 +284,53 @@ export default function SettingsScreen() {
     setDownloadingCommune(commune);
     setDownloadProgress(0);
     
+    const communeMosques = mosques.filter(m => m.commune === commune);
+    try {
+      localStorage.setItem(`mosque-offline-${commune}`, JSON.stringify(communeMosques));
+    } catch {
+      // Ignore quota exceeded
+    }
+
     const interval = setInterval(() => {
       setDownloadProgress(prev => {
         if (prev >= 100) {
           clearInterval(interval);
           downloadCommune(commune);
           setDownloadingCommune(null);
+          hapticImpact('light');
+          showToast(t('Offline snapshot saved.', language), 'success');
           return 100;
         }
-        return prev + 10;
+        return prev + 25;
       });
-    }, 200);
+    }, 100);
+  };
+
+  const handleRemoveOfflineCommune = (commune: string) => {
+    try {
+      localStorage.removeItem(`mosque-offline-${commune}`);
+    } catch {
+      // Ignore storage error
+    }
+    removeDownloadedCommune(commune);
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      hapticImpact('light');
+      const timestamp = new Date().toISOString().split('T')[0];
+      await exportJsonBackup(
+        {
+          exportedAt: new Date().toISOString(),
+          count: mosques.length,
+          mosques,
+        },
+        `mosque-finder-backup-${timestamp}.json`
+      );
+      setStatus({ type: 'success', message: t('Backup exported successfully.', language) });
+    } catch (error: any) {
+      setStatus({ type: 'error', message: error?.message || 'Export failed' });
+    }
   };
 
   const communeStats = useMemo(() => {
@@ -305,12 +342,14 @@ export default function SettingsScreen() {
   }, [mosques]);
 
   return (
-    <div className="h-full bg-gray-50 dark:bg-gray-950 flex flex-col max-w-md mx-auto relative transition-colors duration-300">
+    <div className="h-full bg-gray-50 dark:bg-gray-950 flex flex-col w-full relative transition-colors duration-300">
       <div className="bg-white dark:bg-gray-900 border-b dark:border-gray-800 px-4 pt-safe-4 pb-4 shadow-sm z-10 transition-colors duration-300">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{t('Settings', language)}</h1>
+        <div className="max-w-3xl mx-auto">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{t('Settings', language)}</h1>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
+      <div className="flex-1 overflow-y-auto p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
         
         {/* Language Selection */}
         <div className="bg-white dark:bg-gray-900 p-5 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 transition-colors duration-300">
@@ -604,8 +643,8 @@ export default function SettingsScreen() {
                         </div>
                       ) : isDownloaded ? (
                         <button 
-                          onClick={() => removeDownloadedCommune(commune)}
-                          className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                          onClick={() => handleRemoveOfflineCommune(commune)}
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors"
                           title={t('Delete Item', language)}
                         >
                           <Trash2 size={16} />
@@ -656,22 +695,33 @@ export default function SettingsScreen() {
             onChange={handleFileUpload}
           />
           
-          <button 
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isTranslating}
-            className={`w-full flex items-center justify-center py-3 rounded-xl font-medium transition-all ${
-              isTranslating 
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-800 dark:text-gray-600' 
-                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-400 dark:hover:bg-emerald-900/40'
-            }`}
-          >
-            {isTranslating ? (
-              <Loader2 size={20} className={`animate-spin ${language === 'ar' ? 'ml-2' : 'mr-2'}`} />
-            ) : (
-              <FileSpreadsheet size={20} className={language === 'ar' ? 'ml-2' : 'mr-2'} />
-            )}
-            {isTranslating ? t('Translating...', language) : t('Import Excel File', language)}
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button 
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isTranslating}
+              className={`w-full flex items-center justify-center py-3 px-4 rounded-xl font-medium transition-all min-h-[48px] ${
+                isTranslating 
+                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-800 dark:text-gray-600' 
+                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-400 dark:hover:bg-emerald-900/40'
+              }`}
+            >
+              {isTranslating ? (
+                <Loader2 size={20} className={`animate-spin ${language === 'ar' ? 'ml-2' : 'mr-2'}`} />
+              ) : (
+                <FileSpreadsheet size={20} className={language === 'ar' ? 'ml-2' : 'mr-2'} />
+              )}
+              {isTranslating ? t('Translating...', language) : t('Import Excel File', language)}
+            </button>
+
+            <button 
+              onClick={handleExportBackup}
+              disabled={mosques.length === 0}
+              className="w-full flex items-center justify-center py-3 px-4 rounded-xl font-medium transition-all min-h-[48px] bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/40 disabled:opacity-50"
+            >
+              <Download size={20} className={language === 'ar' ? 'ml-2' : 'mr-2'} />
+              {t('Export Backup (JSON)', language)}
+            </button>
+          </div>
 
           {status && (
             <div className={`mt-4 p-3 rounded-xl flex items-start text-sm transition-colors duration-300 ${

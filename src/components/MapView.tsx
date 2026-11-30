@@ -9,9 +9,10 @@ import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { useAppStore } from '../store/useAppStore';
 import { getDistance } from 'geolib';
 import { getLocalizedName, t } from '../utils/translations';
-import { ListOrdered, Navigation, Car, Footprints, Share2, RefreshCw, Eye, EyeOff, Tag, Heart, ThumbsDown } from 'lucide-react';
+import { ListOrdered, Navigation, Car, Footprints, Share2, RefreshCw, Eye, EyeOff, Tag, Heart, ThumbsDown, X, ExternalLink } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
+import { openExternalDirections } from '../utils/native';
 
 const getRoutingBaseUrl = (profile: string, useFallback = false) => {
   if (useFallback) {
@@ -186,13 +187,14 @@ function MapEffect() {
 }
 
 function MapController({ showNearest, nearestMosques, routingToMosque, selectedMosque, selectedCommune, filteredByCommune }: { showNearest?: boolean, nearestMosques: any[], routingToMosque: any, selectedMosque: any, selectedCommune: string | null, filteredByCommune: any[] }) {
-  const { userLocation } = useAppStore();
+  const { userLocation, customOrigin } = useAppStore();
+  const effectiveLocation = customOrigin || userLocation;
   const map = useMap();
   const hasCenteredInitially = useRef(false);
 
-  const isUserLocationValid = userLocation && 
-    typeof userLocation.latitude === 'number' && !isNaN(userLocation.latitude) &&
-    typeof userLocation.longitude === 'number' && !isNaN(userLocation.longitude);
+  const isEffectiveValid = effectiveLocation && 
+    typeof effectiveLocation.latitude === 'number' && !isNaN(effectiveLocation.latitude) &&
+    typeof effectiveLocation.longitude === 'number' && !isNaN(effectiveLocation.longitude);
 
   // Invalidate size on mount and when location changes to ensure correct rendering on mobile
   useEffect(() => {
@@ -204,18 +206,18 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
 
   // Initial centering
   useEffect(() => {
-    if (!hasCenteredInitially.current && isUserLocationValid) {
+    if (!hasCenteredInitially.current && isEffectiveValid) {
       hasCenteredInitially.current = true;
-      map.flyTo([userLocation.latitude, userLocation.longitude], 13);
+      map.flyTo([effectiveLocation!.latitude, effectiveLocation!.longitude], 13);
     }
-  }, [isUserLocationValid, map, userLocation]);
+  }, [isEffectiveValid, map, effectiveLocation]);
 
   // 1. Center on routing to a mosque
   useEffect(() => {
-    if (routingToMosque && isUserLocationValid) {
+    if (routingToMosque && isEffectiveValid) {
       if (typeof routingToMosque.latitude === 'number' && typeof routingToMosque.longitude === 'number') {
         const bounds = L.latLngBounds([
-          [userLocation.latitude, userLocation.longitude],
+          [effectiveLocation!.latitude, effectiveLocation!.longitude],
           [routingToMosque.latitude, routingToMosque.longitude]
         ]);
         
@@ -230,7 +232,7 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
         }
       }
     }
-  }, [routingToMosque, isUserLocationValid, map, userLocation]);
+  }, [routingToMosque, isEffectiveValid, map, effectiveLocation]);
 
   // 2. Center on selected mosque
   useEffect(() => {
@@ -267,24 +269,24 @@ function MapController({ showNearest, nearestMosques, routingToMosque, selectedM
         map.fitBounds(bounds, { padding: [50, 50] });
       }
     }
-  }, [selectedCommune, filteredByCommune, map]); // Removed selectedMosque, routingToMosque from deps so it doesn't refire when they are unselected
+  }, [selectedCommune, filteredByCommune, map]);
 
   // 4. Center on nearest mosques (only when showNearest is toggled)
   useEffect(() => {
-    if (showNearest && isUserLocationValid && nearestMosques.length > 0 && !selectedMosque && !routingToMosque) {
+    if (showNearest && isEffectiveValid && nearestMosques.length > 0 && !selectedMosque && !routingToMosque) {
       const validNearest = nearestMosques.filter(m => 
         typeof m.latitude === 'number' && !isNaN(m.latitude) && m.latitude !== 0 &&
         typeof m.longitude === 'number' && !isNaN(m.longitude) && m.longitude !== 0
       );
       if (validNearest.length > 0) {
         const bounds = L.latLngBounds([
-          [userLocation.latitude, userLocation.longitude],
+          [effectiveLocation!.latitude, effectiveLocation!.longitude],
           ...validNearest.map(m => [m.latitude, m.longitude] as [number, number])
         ]);
         map.fitBounds(bounds, { padding: [50, 50] });
       }
     }
-  }, [showNearest, nearestMosques, isUserLocationValid, map, userLocation]); // Removed selectedMosque, routingToMosque from deps
+  }, [showNearest, nearestMosques, isEffectiveValid, map, effectiveLocation]);
 
   return null;
 }
@@ -1242,29 +1244,79 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
         />
       </MapContainer>
 
-      {/* Map Overlays for Multi-stop Routing */}
+      {/* Map Overlays for Routing & Multi-stop Tour */}
       <AnimatePresence>
+        {routingToMosque && (
+          <motion.div
+            initial={{ opacity: 0, y: -20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -20 }}
+            className="absolute top-safe-4 left-4 right-4 max-w-md mx-auto z-[1100] bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border border-gray-200 dark:border-gray-800 rounded-2xl shadow-xl p-3 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Footprints size={20} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                  {getLocalizedName(routingToMosque, language)}
+                </div>
+                <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {routeInfo
+                    ? `${formatDuration(routeInfo.duration)} · ${(routeInfo.distance / 1000).toFixed(1)} km`
+                    : t('Walking Route', language)}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() =>
+                  openExternalDirections(
+                    routingToMosque.latitude,
+                    routingToMosque.longitude,
+                    getLocalizedName(routingToMosque, language),
+                    effectiveLocation,
+                    'walking'
+                  )
+                }
+                className="min-w-[40px] min-h-[40px] p-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors flex items-center justify-center"
+                title={t('Open in Maps', language)}
+              >
+                <ExternalLink size={18} />
+              </button>
+              <button
+                onClick={() => setRoutingToMosque(null)}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors flex items-center gap-1 text-xs font-bold"
+              >
+                <X size={16} />
+                <span>{t('Stop', language)}</span>
+              </button>
+            </div>
+          </motion.div>
+        )}
+
         {clusterByCommune && (
           <motion.div 
             initial={{ opacity: 0, scale: 0.8, y: -20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.8, y: -20 }}
-            className="absolute top-2 left-1/2 -translate-x-1/2 z-[1100]"
+            className="absolute top-safe-4 left-1/2 -translate-x-1/2 z-[1100]"
           >
             <button
               onClick={() => setShowCommuneNames(!showCommuneNames)}
               className={cn(
-                "px-2.5 py-1 rounded-full shadow-md flex items-center gap-1.5 transition-all duration-300 backdrop-blur-md border",
+                "px-3 py-2 rounded-full shadow-md flex items-center gap-1.5 transition-all duration-300 backdrop-blur-md border",
                 showCommuneNames 
                   ? "bg-purple-600 text-white border-purple-400" 
-                  : "bg-white/80 dark:bg-gray-800/80 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                  : "bg-white/90 dark:bg-gray-800/90 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
               )}
               title={showCommuneNames ? t('Hide Names', language) : t('Show Names', language)}
             >
               <div className="relative">
-                {showCommuneNames ? <Eye size={12} /> : <EyeOff size={12} />}
+                {showCommuneNames ? <Eye size={14} /> : <EyeOff size={14} />}
               </div>
-              <span className="text-[9px] font-black uppercase tracking-wider">
+              <span className="text-[10px] font-bold uppercase tracking-wider">
                 {showCommuneNames ? t('Labels On', language) : t('Labels Off', language)}
               </span>
             </button>
@@ -1295,25 +1347,25 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
             exit={{ opacity: 0, y: 20 }}
             className="absolute bottom-24 left-1/2 -translate-x-1/2 z-[1000] w-max max-w-[90vw] flex flex-col gap-2 items-center"
           >
-            <div className="bg-white/90 backdrop-blur-md border border-blue-100 px-4 py-2 rounded-2xl shadow-xl flex items-center gap-3">
+            <div className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border border-blue-100 dark:border-gray-800 px-4 py-2 rounded-2xl shadow-xl flex items-center gap-3">
               <div className="flex -space-x-2">
                 {optimizedRouteIds.slice(0, 3).map((id, i) => (
-                  <div key={id} className="w-8 h-8 rounded-full bg-blue-600 border-2 border-white flex items-center justify-center text-[10px] font-bold text-white z-[3-i]">
+                  <div key={id} className="w-8 h-8 rounded-full bg-blue-600 border-2 border-white dark:border-gray-900 flex items-center justify-center text-[10px] font-bold text-white tabular-nums">
                     {i + 1}
                   </div>
                 ))}
                 {optimizedRouteIds.length > 3 && (
-                  <div className="w-8 h-8 rounded-full bg-gray-200 border-2 border-white flex items-center justify-center text-[10px] font-bold text-gray-600">
+                  <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-700 border-2 border-white dark:border-gray-900 flex items-center justify-center text-[10px] font-bold text-gray-600 dark:text-gray-300">
                     +{optimizedRouteIds.length - 3}
                   </div>
                 )}
               </div>
-              <div className="text-sm font-bold text-gray-800">
+              <div className="text-sm font-bold text-gray-800 dark:text-gray-100 tabular-nums">
                 {optimizedRouteIds.length} {t('Mosques', language)}
               </div>
               <button
                 onClick={() => setOptimizedRouteIds(null)}
-                className="ml-2 p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 transition-colors"
+                className="ml-2 p-1.5 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg text-gray-400 transition-colors"
                 title={t('Clear Optimized Route', language)}
               >
                 <RefreshCw size={16} />
@@ -1322,14 +1374,25 @@ export default function MapView({ showNearest }: { showNearest?: boolean }) {
             
             <button
               onClick={() => {
-                // Here we could open external maps with multiple waypoints if supported
-                const waypoints = optimizedRouteIds.map(id => {
-                  const m = mosques.find(msq => msq.id === id);
-                  return `${m?.latitude},${m?.longitude}`;
-                }).join('/');
-                window.open(`https://www.google.com/maps/dir/${userLocation?.latitude},${userLocation?.longitude}/${waypoints}`, '_blank');
+                const waypoints = optimizedRouteIds
+                  .map(id => {
+                    const m = mosques.find(msq => msq.id === id);
+                    return m ? `${m.latitude},${m.longitude}` : null;
+                  })
+                  .filter(Boolean)
+                  .join('/');
+                const originStr = isEffectiveLocationValid
+                  ? `${effectiveLocation!.latitude},${effectiveLocation!.longitude}/`
+                  : '';
+                const a = document.createElement('a');
+                a.href = `https://www.google.com/maps/dir/${originStr}${waypoints}`;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
               }}
-              className="bg-green-600 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-3 font-bold hover:bg-green-700 transition-colors border-2 border-white/20"
+              className="bg-emerald-600 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-3 font-bold hover:bg-emerald-700 transition-colors border-2 border-white/20"
             >
               <Navigation size={20} />
               <span>{t('Start Tour', language)}</span>

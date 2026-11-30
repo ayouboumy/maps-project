@@ -6,21 +6,23 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { t, getLocalizedName } from '../utils/translations';
 import { getDistance } from 'geolib';
 import PullToRefresh from '../components/PullToRefresh';
+import MosqueImage from '../components/MosqueImage';
 import { smartSearchMosques } from '../services/aiService';
 
 export default function SearchScreen() {
   const { 
     mosques, favorites, setSelectedMosque, setActiveTab, language, 
-    userLocation, refreshLocation, knowledgeBase,
+    userLocation, customOrigin, refreshLocation, knowledgeBase,
     aiRecommendedIds, setAiRecommendedIds, isAiSearching, setIsAiSearching 
   } = useAppStore();
+  const effectiveLocation = customOrigin || userLocation;
   
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [selectedCommune, setSelectedCommune] = useState<string | null>(null);
   const [selectedNature, setSelectedNature] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<'name' | 'distance'>(userLocation ? 'distance' : 'name');
+  const [sortBy, setSortBy] = useState<'name' | 'distance'>(effectiveLocation ? 'distance' : 'name');
   const [isUsingSmartSearch, setIsUsingSmartSearch] = useState(false);
 
   // Debounce search input to prevent lag while typing
@@ -100,15 +102,15 @@ export default function SearchScreen() {
       );
     });
 
-    if (sortBy === 'distance' && userLocation) {
+    if (sortBy === 'distance' && effectiveLocation) {
       filtered.sort((a, b) => {
         try {
           const distA = getDistance(
-            { latitude: userLocation.latitude, longitude: userLocation.longitude },
+            { latitude: effectiveLocation.latitude, longitude: effectiveLocation.longitude },
             { latitude: a.latitude, longitude: a.longitude }
           );
           const distB = getDistance(
-            { latitude: userLocation.latitude, longitude: userLocation.longitude },
+            { latitude: effectiveLocation.latitude, longitude: effectiveLocation.longitude },
             { latitude: b.latitude, longitude: b.longitude }
           );
           return distA - distB;
@@ -126,7 +128,7 @@ export default function SearchScreen() {
 
     // Limit to 100 results to prevent rendering lag with large datasets
     return filtered.slice(0, 100);
-  }, [mosques, debouncedQuery, selectedType, selectedCommune, selectedNature, language, sortBy, userLocation, aiRecommendedIds, isUsingSmartSearch]);
+  }, [mosques, debouncedQuery, selectedType, selectedCommune, selectedNature, language, sortBy, effectiveLocation, aiRecommendedIds, isUsingSmartSearch]);
 
   const handleSelect = (mosque: Mosque) => {
     setSelectedMosque(mosque);
@@ -155,8 +157,9 @@ export default function SearchScreen() {
   }, [knowledgeBase, language]);
 
   return (
-    <div className="h-full bg-gray-50 dark:bg-gray-950 flex flex-col max-w-md mx-auto transition-colors duration-300">
+    <div className="h-full bg-gray-50 dark:bg-gray-950 flex flex-col w-full transition-colors duration-300">
       <div className="bg-white dark:bg-gray-900 px-4 pt-safe-4 pb-4 shadow-sm z-10 border-b dark:border-gray-800 transition-colors duration-300">
+        <div className="max-w-3xl mx-auto">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">{t('Search', language)}</h1>
         
         <div className="relative mb-4 flex gap-2">
@@ -329,7 +332,7 @@ export default function SearchScreen() {
             >
               {t('Name', language)}
             </button>
-            {userLocation && (
+            {effectiveLocation && (
               <button
                 onClick={() => setSortBy('distance')}
                 className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
@@ -343,11 +346,12 @@ export default function SearchScreen() {
             )}
           </div>
         </div>
+        </div>
       </div>
 
       <div className="flex-1 overflow-hidden">
         <PullToRefresh onRefresh={refreshLocation}>
-          <div className="p-4 pb-24 space-y-3">
+          <div className="p-4 pb-24 max-w-3xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-3">
             {filteredMosques.map((mosque, i) => {
               const displayCode = mosque.code || 
                 (mosque.extraData && Object.entries(mosque.extraData).find(([k]) => k.toLowerCase().includes('code') || k.includes('رمز'))?.[1]);
@@ -355,47 +359,45 @@ export default function SearchScreen() {
               <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
+              transition={{ delay: Math.min(i * 0.03, 0.3) }}
               key={mosque.id}
               onClick={() => handleSelect(mosque)}
-              className="bg-white dark:bg-gray-900 rounded-2xl p-3 shadow-sm border border-gray-100 dark:border-gray-800 flex gap-4 cursor-pointer hover:shadow-md transition-all relative"
+              className="bg-white dark:bg-gray-900 rounded-2xl p-3 shadow-sm border border-gray-100 dark:border-gray-800 flex gap-3.5 cursor-pointer hover:shadow-md transition-all relative"
             >
-              <img 
+              <MosqueImage 
                 src={mosque.image} 
                 alt={getLocalizedName(mosque, language)} 
-                className="w-20 h-20 rounded-xl object-cover"
+                className="w-20 h-20 rounded-xl object-cover shrink-0"
               />
-              <div className={`flex-1 py-1 ${language === 'ar' ? 'pl-2' : 'pr-2'}`}>
-                <div className="flex justify-between items-start">
-                  <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-1">{t(mosque.type, language)}</div>
-                  <div className="text-[10px] text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-800 px-1.5 py-0.5 rounded transition-colors">{mosque.commune}</div>
+              <div className={`flex-1 min-w-0 py-0.5 ${language === 'ar' ? 'pl-2' : 'pr-2'}`}>
+                <div className="flex justify-between items-start gap-2">
+                  <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-0.5 truncate">{t(mosque.type, language)}</div>
+                  <div className="text-[10px] text-gray-400 dark:text-gray-500 font-medium truncate shrink-0">{mosque.commune}</div>
                 </div>
                 <div className="flex flex-col mb-1">
                   <h3 className="font-bold text-gray-900 dark:text-white leading-tight flex items-center gap-1.5">
-                    <span className="line-clamp-1">{mosque.name}</span>
+                    <span className="line-clamp-1">{getLocalizedName(mosque, language)}</span>
                     {favorites.includes(mosque.id) && (
                       <Heart size={14} className="fill-red-500 text-red-500 shrink-0" />
                     )}
                   </h3>
                   {displayCode && (
-                    <div className="mt-0.5">
-                      <span className="text-[8px] font-black tracking-widest text-emerald-600 dark:text-emerald-400 uppercase bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded border border-emerald-100 dark:border-emerald-800 inline-block">
-                        رمز المسجد {displayCode}
-                      </span>
-                    </div>
+                    <span className="text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                      {displayCode}
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center text-gray-500 dark:text-gray-400 text-xs">
                   <MapPin size={12} className={`${language === 'ar' ? 'ml-1' : 'mr-1'} mt-0.5 shrink-0`} />
                   <span className="line-clamp-1">{t(mosque.address, language)}</span>
                 </div>
-                <div className="flex items-center justify-between mt-1">
-                  {userLocation && (
-                    <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                <div className="flex items-center justify-between mt-1.5">
+                  {effectiveLocation ? (
+                    <div className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums">
                       {(() => {
                         try {
                           return (getDistance(
-                            { latitude: userLocation.latitude, longitude: userLocation.longitude },
+                            { latitude: effectiveLocation.latitude, longitude: effectiveLocation.longitude },
                             { latitude: mosque.latitude, longitude: mosque.longitude }
                           ) / 1000).toFixed(1) + ' km';
                         } catch (e) {
@@ -403,14 +405,13 @@ export default function SearchScreen() {
                         }
                       })()}
                     </div>
-                  )}
-                  {!userLocation && <div></div>}
+                  ) : <div></div>}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       handleSelect(mosque);
                     }}
-                    className="p-1.5 bg-gray-50 dark:bg-gray-800 text-gray-400 dark:text-gray-500 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-all active:scale-90"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-gray-50 dark:bg-gray-800 text-gray-500 dark:text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-all active:scale-90"
                     title={t('View on map', language)}
                   >
                     <Crosshair size={16} />

@@ -282,7 +282,7 @@ export default function AnalysisScreen() {
   return (
     <div className="h-full flex flex-col bg-gray-50 dark:bg-gray-950 overflow-hidden w-full transition-colors duration-300">
       <div className="bg-white dark:bg-gray-900 shadow-sm border-b border-gray-200 dark:border-gray-800 pt-safe transition-colors duration-300">
-        <div className="px-4 py-4">
+        <div className="px-4 py-4 max-w-4xl mx-auto">
           <h1 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-emerald-600 to-teal-500 dark:from-emerald-400 dark:to-teal-300 flex items-center gap-2 mb-4">
             <BarChart2 size={28} className="text-emerald-500" />
             {t("Analysis", language)}
@@ -348,7 +348,7 @@ export default function AnalysisScreen() {
       </div>
 
       <div className="flex-1 overflow-y-auto pb-24">
-        <div className="p-4 space-y-6">
+        <div className="p-4 space-y-6 max-w-4xl mx-auto">
           <AnimatePresence mode="wait">
             {activeAnalysis === 'overview' && (
               <motion.div

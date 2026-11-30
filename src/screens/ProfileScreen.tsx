@@ -12,6 +12,8 @@ import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
 import { t, getLocalizedName } from '../utils/translations';
 import { useState, useMemo, useEffect } from 'react';
+import MosqueImage from '../components/MosqueImage';
+import { copyText, hapticImpact, openExternalDirections, shareLocation } from '../utils/native';
 
 interface ProfileScreenProps {
   mosque: Mosque;
@@ -19,7 +21,8 @@ interface ProfileScreenProps {
 }
 
 export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
-  const { favorites, toggleFavorite, language, routeProfile, userLocation, setIsEquipmentOpen, darkMode, updateMosque } = useAppStore();
+  const { favorites, toggleFavorite, language, routeProfile, userLocation, customOrigin, setIsEquipmentOpen, setRoutingToMosque, updateMosque, showToast } = useAppStore();
+  const effectiveLocation = customOrigin || userLocation;
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'general' | 'land' | 'construction' | 'services' | 'components' | 'revenue' | 'other'>('general');
   const [isEditing, setIsEditing] = useState(false);
@@ -83,34 +86,46 @@ export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
     setEditData(newData);
   };
 
-  const handleCopyPosition = () => {
+  const handleCopyPosition = async () => {
     const coords = `${mosque.latitude}, ${mosque.longitude}`;
-    navigator.clipboard.writeText(coords);
+    await copyText(coords);
+    hapticImpact('light');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: mosque.name,
-          text: `${mosque.name} - ${mosque.address}`,
-          url: `https://www.google.com/maps/search/?api=1&query=${mosque.latitude},${mosque.longitude}`,
-        });
-      } catch (error) {
-        console.error('Error sharing:', error);
+    try {
+      const name = getLocalizedName(mosque, language);
+      const res = await shareLocation({
+        title: name,
+        text: `${name} - ${mosque.address}`,
+        url: `https://www.google.com/maps/search/?api=1&query=${mosque.latitude},${mosque.longitude}`,
+      });
+      if (res === 'copied') {
+        showToast(t('Copied', language), 'success');
       }
+    } catch (error) {
+      console.error('Error sharing:', error);
     }
   };
 
   const handleOpenGoogleMapsRoute = () => {
+    hapticImpact('light');
     const travelMode = (routeProfile || 'foot') === 'foot' ? 'walking' : 'driving';
-    if (userLocation) {
-      window.open(`https://www.google.com/maps/dir/?api=1&origin=${userLocation.latitude},${userLocation.longitude}&destination=${mosque.latitude},${mosque.longitude}&travelmode=${travelMode}`, '_blank');
-    } else {
-      window.open(`https://www.google.com/maps/dir/?api=1&destination=${mosque.latitude},${mosque.longitude}&travelmode=${travelMode}`, '_blank');
-    }
+    openExternalDirections(
+      mosque.latitude,
+      mosque.longitude,
+      getLocalizedName(mosque, language),
+      effectiveLocation,
+      travelMode
+    );
+  };
+
+  const handleInAppDirections = () => {
+    hapticImpact('medium');
+    setRoutingToMosque(mosque);
+    onClose();
   };
 
   // Optimized & Strict Manual Data Categorization based on specific 6-category structure provided by user
@@ -330,40 +345,43 @@ export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
       className="fixed inset-0 z-[2000] bg-gray-50 dark:bg-gray-950 overflow-hidden flex flex-col transition-colors duration-300"
     >
       {/* Compact Navigation Bar */}
-      <div className="absolute top-0 left-0 right-0 z-50 flex items-center justify-between p-4 px-6 pt-safe-4 backdrop-blur-sm bg-white/10 dark:bg-black/10">
+      <div className="absolute top-0 left-0 right-0 z-50 flex items-center justify-between p-4 px-5 pt-safe-4 backdrop-blur-sm bg-white/10 dark:bg-black/10 max-w-3xl mx-auto">
         <button 
           onClick={onClose}
-          className="p-2.5 bg-white dark:bg-gray-900 rounded-xl text-gray-900 dark:text-white border border-gray-100 dark:border-gray-800 shadow-lg active:scale-90 transition-all"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-white dark:bg-gray-900 rounded-xl text-gray-900 dark:text-white border border-gray-100 dark:border-gray-800 shadow-lg active:scale-90 transition-all"
         >
           <ArrowLeft size={20} className={language === 'ar' ? 'rotate-180' : ''} />
         </button>
 
         <div className="flex gap-2">
           <button 
-            onClick={() => setIsEditing(!isEditing)}
+            onClick={() => (isEditing ? handleSave() : setIsEditing(true))}
             className={cn(
-              "p-2.5 rounded-xl border shadow-lg active:scale-90 transition-all",
+              "min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border shadow-lg active:scale-90 transition-all",
               isEditing 
                 ? "bg-blue-600 text-white border-blue-600" 
                 : "bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-100 dark:border-gray-800"
             )}
+            aria-label={isEditing ? t('Save Changes', language) : t('Edit', language)}
           >
-            {isEditing ? <Save size={20} onClick={(e) => { e.stopPropagation(); handleSave(); }} /> : <Edit3 size={20} />}
+            {isEditing ? <Save size={20} /> : <Edit3 size={20} />}
           </button>
           <button 
             onClick={handleShare}
-            className="p-2.5 bg-white dark:bg-gray-900 rounded-xl text-gray-900 dark:text-white border border-gray-100 dark:border-gray-800 shadow-lg active:scale-90 transition-all"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-white dark:bg-gray-900 rounded-xl text-gray-900 dark:text-white border border-gray-100 dark:border-gray-800 shadow-lg active:scale-90 transition-all"
+            aria-label={t('Share', language)}
           >
             <Share2 size={20} />
           </button>
           <button 
-            onClick={() => toggleFavorite(mosque.id)}
+            onClick={() => { hapticImpact('light'); toggleFavorite(mosque.id); }}
             className={cn(
-              "p-2.5 rounded-xl border shadow-lg active:scale-90 transition-all",
+              "min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border shadow-lg active:scale-90 transition-all",
               isFavorite 
                 ? "bg-red-500 text-white border-red-500" 
                 : "bg-white dark:bg-gray-900 text-gray-900 dark:text-white border-gray-100 dark:border-gray-800"
             )}
+            aria-label={t('Favorites', language)}
           >
             <Heart size={20} className={cn(isFavorite && "fill-current")} />
           </button>
@@ -374,12 +392,12 @@ export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
       <div className="flex-1 overflow-y-auto no-scrollbar pb-32">
         {/* Compact Hero Banner */}
         <div className="relative h-[38vh] min-h-[300px]">
-          <img 
+          <MosqueImage 
             src={isEditing ? editData.image || mosque.image : mosque.image} 
-            alt={mosque.name}
+            alt={getLocalizedName(mosque, language)}
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-gray-50 via-gray-50/20 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-gray-50 via-gray-50/20 dark:from-gray-950 dark:via-gray-950/30 to-transparent" />
           
           {isEditing && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
@@ -400,21 +418,22 @@ export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
             </div>
           )}
           
-          <div className="absolute bottom-6 left-6 right-6">
+          <div className="absolute bottom-6 left-0 right-0 px-6 max-w-3xl mx-auto">
             <div className="flex items-center gap-2 mb-2">
-              <span className="px-2 py-0.5 bg-emerald-500 text-white rounded-md text-[8px] font-black uppercase tracking-widest">{mosque.type}</span>
+              <span className="text-[11px] font-bold uppercase tracking-widest text-emerald-700 dark:text-emerald-400">{t(mosque.type, language)}</span>
+              {displayCode && (
+                <>
+                  <span className="text-gray-300 dark:text-gray-600">•</span>
+                  <span className="text-[11px] font-mono font-bold tracking-wider text-gray-700 dark:text-gray-300 tabular-nums">
+                    {displayCode}
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="text-3xl font-serif font-black text-gray-900 dark:text-white leading-tight mb-1 drop-shadow-sm">
               {getLocalizedName(mosque, language)}
             </h1>
-            {displayCode && (
-              <div className="mb-2">
-                <span className="text-[10px] font-black tracking-widest text-emerald-600 dark:text-emerald-400 uppercase bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded-md inline-block border border-emerald-100 dark:border-emerald-800 shadow-sm">
-                  رمز المسجد {displayCode}
-                </span>
-              </div>
-            )}
-            <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400 text-sm font-medium">
+            <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-300 text-sm font-medium">
               <MapPin size={14} className="shrink-0" />
               <span className="line-clamp-1">{t(mosque.address, language)}</span>
             </div>
@@ -422,14 +441,28 @@ export default function ProfileScreen({ mosque, onClose }: ProfileScreenProps) {
         </div>
 
         {/* Action & Stats Summary */}
-        <div className="px-5 -mt-4 relative z-10 space-y-4">
-          <div className="grid grid-cols-1 gap-2">
+        <div className="px-5 -mt-4 relative z-10 space-y-4 max-w-3xl mx-auto">
+          <div className="grid grid-cols-3 gap-2.5">
+            <button 
+              onClick={handleInAppDirections}
+              className="flex flex-col items-center justify-center min-h-[56px] p-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl shadow-lg active:scale-95 transition-all text-center"
+            >
+              <Navigation size={20} />
+              <span className="text-[10px] font-black uppercase tracking-tight mt-1">{t('Directions', language)}</span>
+            </button>
+            <button 
+              onClick={handleOpenGoogleMapsRoute}
+              className="flex flex-col items-center justify-center min-h-[56px] p-3 bg-white dark:bg-gray-900 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-800 rounded-2xl shadow-md active:scale-95 transition-all text-center"
+            >
+              <Map size={20} className="text-emerald-600 dark:text-emerald-400" />
+              <span className="text-[10px] font-black uppercase tracking-tight mt-1">{t('Open in Maps', language)}</span>
+            </button>
             <button 
               onClick={handleCopyPosition}
-              className="flex flex-col items-center justify-center p-3 bg-blue-600 dark:bg-blue-500 text-white rounded-2xl shadow-xl active:scale-95 transition-all text-center"
+              className="flex flex-col items-center justify-center min-h-[56px] p-3 bg-blue-600 dark:bg-blue-500 text-white rounded-2xl shadow-lg active:scale-95 transition-all text-center"
             >
               {copied ? <Check size={20} /> : <Clipboard size={20} />}
-              <span className="text-[8px] font-black uppercase tracking-tighter mt-1">{copied ? t('Copied', language) : t('Copy GPS', language)}</span>
+              <span className="text-[10px] font-black uppercase tracking-tight mt-1">{copied ? t('Copied', language) : t('Copy GPS', language)}</span>
             </button>
           </div>
 

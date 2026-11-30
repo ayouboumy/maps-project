@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Mosque, TabType } from '../types';
 import mosquesData from '../data/mosques.json';
+import { getNativePosition } from '../utils/native';
 
 export type Language = 'en' | 'ar' | 'fr';
 export type RouteProfile = 'foot' | 'driving';
@@ -11,6 +12,11 @@ export interface RouteInfo {
   distance: number;
   duration: number;
   alternativesCount?: number;
+}
+
+export interface ToastMessage {
+  message: string;
+  type: 'info' | 'success' | 'error';
 }
 
 interface AppState {
@@ -50,6 +56,7 @@ interface AppState {
   showNearestToSelected: boolean;
   mapInstance: any | null;
   isExporting: boolean;
+  toast: ToastMessage | null;
   
   toggleFavorite: (id: number) => void;
   updateMosque: (id: number, data: Partial<Mosque>) => void;
@@ -87,6 +94,8 @@ interface AppState {
   setShowNearestToSelected: (enabled: boolean) => void;
   setMapInstance: (map: any | null) => void;
   setIsExporting: (isExporting: boolean) => void;
+  showToast: (message: string, type?: ToastMessage['type']) => void;
+  clearToast: () => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -128,6 +137,7 @@ export const useAppStore = create<AppState>()(
       rejectedRoutes: {},
       mapInstance: null,
       isExporting: false,
+      toast: null,
 
       toggleFavorite: (id) =>
         set((state) => ({
@@ -167,32 +177,18 @@ export const useAppStore = create<AppState>()(
       })),
       setSelectedCommune: (commune) => set({ selectedCommune: commune }),
       setMapStyle: (style) => set({ mapStyle: style }),
-      refreshLocation: () => new Promise((resolve) => {
-        if ('geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(
-            (position) => {
-              set({
-                userLocation: {
-                  latitude: position.coords.latitude,
-                  longitude: position.coords.longitude,
-                }
-              });
-              const map = get().mapInstance;
-              if (map) {
-                map.flyTo([position.coords.latitude, position.coords.longitude], 13);
-              }
-              resolve();
-            },
-            (error) => {
-              console.warn("Location access unavailable or denied:", error.message);
-              resolve();
-            },
-            { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-          );
-        } else {
-          resolve();
+      refreshLocation: async () => {
+        try {
+          const pos = await getNativePosition();
+          set({ userLocation: pos });
+          const map = get().mapInstance;
+          if (map) {
+            map.flyTo([pos.latitude, pos.longitude], 13);
+          }
+        } catch (error: any) {
+          console.warn("Location access unavailable or denied:", error?.message || error);
         }
-      }),
+      },
       resetApp: () => {
         set({
           mosques: mosquesData,
@@ -242,6 +238,15 @@ export const useAppStore = create<AppState>()(
       setShowNearestToSelected: (enabled) => set({ showNearestToSelected: enabled }),
       setMapInstance: (map) => set({ mapInstance: map }),
       setIsExporting: (isExporting) => set({ isExporting }),
+      showToast: (message, type = 'info') => {
+        set({ toast: { message, type } });
+        setTimeout(() => {
+          if (get().toast?.message === message) {
+            set({ toast: null });
+          }
+        }, 3500);
+      },
+      clearToast: () => set({ toast: null }),
     }),
     {
       name: 'mosque-finder-storage',
